@@ -191,8 +191,8 @@ button:not(.layout) > .buttonLabel {position:relative;top:-1px;}
 #modes button {padding-inline:3px;}
 #cropTarget {position:absolute;inset:0;touch-action:none;cursor:grab;}
 #cropTarget:active {cursor:grabbing;}
-#cropTarget[data-half=top] {bottom:50%;}
-#cropTarget[data-half=bottom] {top:50%;}
+#cropTarget[data-half=top] {bottom:var(--poster-text-inset,50%);}
+#cropTarget[data-half=bottom] {top:var(--poster-text-inset,50%);}
 
 .photoStepper {flex:0 0 52%;display:grid;grid-template-columns:34px minmax(0,1fr) 34px;align-items:center;}
 .photoStepper button,.photoActions button {background:var(--container,var(--control));border-radius:var(--control-radius);}
@@ -3409,11 +3409,12 @@ function fitStudioFrame(aw, ah, a) {
 }
 
 const ST_POSTER_FORMATS = {story: [1080, 1920], post: [1080, 1350], a4: [1080, 1528]};
+const ST_POSTER_MIN_PHOTO = .15;
 const ST_A4 = {width: 210, height: 297, bleed: 1, safe: 5, dpi: 300};
 
-function posterPhotoDpi(slide) {
+function posterPhotoDpi(slide,photoFraction) {
   if (!slide.photoOn || !slide.photo) return Infinity;
-  const {scale}=photoGeometry(ST_A4.width,ST_A4.height/2,slide.photoWidth,slide.photoHeight,slide);
+  const {scale}=photoGeometry(ST_A4.width,ST_A4.height*photoFraction,slide.photoWidth,slide.photoHeight,slide);
   return 25.4/scale;
 }
 
@@ -3635,8 +3636,7 @@ window.SMRender = (() => {
     const half=height/2, flipped=!!s.posterFlip, center=s.align==='center';
     const story=p.posterFormat==='story';
     const outerInset=story?224:80;
-    const top=flipped?half+60:outerInset;
-    const bottom=flipped?height-(story?256:80):half-60;
+    const top=flipped?60:outerInset, bottomInset=flipped?(story?256:80):60;
     const zones=[];
     let cursor=top;
     const h1=role==='H1', size=h1?96:72;
@@ -3670,7 +3670,10 @@ window.SMRender = (() => {
       const rowHeight=Math.max(...columns);
       if (rowHeight) cursor+=gap+rowHeight;
     }
-    const footerStart=bottom-footer.height;
+    const textHeight=Math.min(height-Math.ceil(height*ST_POSTER_MIN_PHOTO),Math.max(half,Math.ceil(cursor+bottomInset)));
+    const photoHeight=height-textHeight;
+    const textY=flipped?photoHeight:0, photoY=flipped?0:textHeight;
+    const bottom=textHeight-bottomInset, footerStart=bottom-footer.height;
     let photoFooter=null;
     if (footer.height) {
       if (cursor>footerStart-(cursor>top?32:0)) {
@@ -3680,8 +3683,13 @@ window.SMRender = (() => {
     const outside=(zone,minY,maxY)=>zone.boxes.some(b=>
       b.x<SIDE-4 || b.x+b.w>W-SIDE+4 || b.y<minY-2 || b.y+b.h>maxY+2);
     const overflow=cursor>bottom || zones.some(z=>outside(z,top,bottom)) ||
-      !!(photoFooter && outside(photoFooter,flipped?outerInset:half+12,flipped?half-12:height-outerInset));
-    return {zones,top,bottom,overflow,photoFooter};
+      !!(photoFooter && outside(photoFooter,flipped?outerInset:photoY+12,flipped?photoHeight-12:height-outerInset));
+    const positioned=flipped?zones.map(zone=>{
+      if (!zone.mark) return groupAt({items:zone.text},zone.top+textY);
+      const {x,y,w,h}=zone.boxes[0];
+      return markAt(zone.mark,x,y+textY,w,h);
+    }):zones;
+    return {zones:positioned,top:top+textY,bottom:bottom+textY,overflow,photoFooter,photoY,photoHeight,textY,textHeight};
   }
 
   function chooseInk(g, boxes, preference) {
@@ -3746,14 +3754,14 @@ window.SMRender = (() => {
     // Один способ растеризации для читаемого предпросмотра и нового экспортного холста.
     const g = canvas.getContext('2d', {willReadFrequently: true});
     const theme=themes[p.theme] || themes.linen;
-    const half=height/2, photoY=s.posterFlip?0:half;
-    const bg=background(poster?half:height,p,s,image);
+    const measure=poster?posterLayout:layout;
+    const frame=measure(g,height,s,p,s.role,family,mark);
+    const {photoY,photoHeight,textY,textHeight}=frame;
+    const bg=background(poster?photoHeight:height,p,s,image);
     if (poster) {
       g.fillStyle=theme;g.fillRect(0,0,W,height);
       g.drawImage(bg,0,photoY);
     } else g.drawImage(bg,0,0);
-    const measure=poster?posterLayout:layout;
-    const frame=measure(g,height,s,p,s.role,family,mark);
     const h2Fits=frame.overflow && s.role==='H1' && !measure(g,height,s,p,'H2',family,mark).overflow;
     const bgContext=poster?g:bg.getContext('2d');
     const ink=chooseInk(bgContext,frame.zones.flatMap(zone=>zone.boxes),s.ink);
@@ -3763,7 +3771,7 @@ window.SMRender = (() => {
     g.save();
     if (poster) {
       g.beginPath();
-      g.rect(0,s.posterFlip?half:0,W,half);
+      g.rect(0,textY,W,textHeight);
       g.clip();
     }
     for (const zone of frame.zones) {
@@ -3776,7 +3784,7 @@ window.SMRender = (() => {
     g.restore();
     if (photoFooter) {
       g.save();
-      g.beginPath();g.rect(0,photoY,W,half);g.clip();
+      g.beginPath();g.rect(0,photoY,W,photoHeight);g.clip();
       drawFooterBacking(g,footerInk);
       if (s.softShadow) applyTextShadow(g,footerInk.white);
       g.fillStyle=footerInk.white?'#ffffff':'#000000';
@@ -3784,15 +3792,15 @@ window.SMRender = (() => {
       g.restore();
     }
     const safeInset = `${100 * frame.top / height}% ${100 * SIDE / W}% ${100 * (height - frame.bottom) / height}%`;
-    const scene=poster?{width:W,height,photoY,theme,white:ink.white,zones:frame.zones,image,photoFooter,footerInk}:null;
+    const scene=poster?{width:W,height,photoY,photoHeight,textY,textHeight,theme,white:ink.white,zones:frame.zones,image,photoFooter,footerInk}:null;
     return {overflow: frame.overflow, h2Fits, lowContrast, safeInset, scene};
   }
   function printPhoto(scene,p,s,width,height) {
-    const canvas=background(scene.height/2,p,s,scene.image,{width,height});
+    const canvas=background(scene.photoHeight,p,s,scene.image,{width,height});
     const {photoFooter,footerInk}=scene;
     if (photoFooter && (footerInk.backing || s.softShadow)) {
       const g=canvas.getContext('2d');
-      const scaleX=width/scene.width, scaleY=2*height/scene.height;
+      const scaleX=width/scene.width, scaleY=height/scene.photoHeight;
       g.save();
       g.setTransform(scaleX,0,0,scaleY,0,-scene.photoY*scaleY);
       drawFooterBacking(g,footerInk);
@@ -3813,9 +3821,8 @@ window.SMRender = (() => {
     const canvas=surface(width,height), g=canvas.getContext('2d',{willReadFrequently:true});
     g.fillStyle=scene.theme;
     g.fillRect(0,0,width,height);
-    const scaleX=width/scene.width, scaleY=2*height/scene.height;
-    const textY=scene.photoY===0?scene.height/2:0;
-    drawPrintShadows(g,scene.zones,scene.white,width,scaleX,scaleY,textY);
+    const scaleX=width/scene.width, scaleY=height/scene.textHeight;
+    drawPrintShadows(g,scene.zones,scene.white,width,scaleX,scaleY,scene.textY);
     return canvas;
   }
   return {render,themes,printPhoto,printTextShadow};
@@ -4033,8 +4040,8 @@ const SMPrint = (() => {
     const bleedX=width*bleed/paperW, bleedY=height*bleed/paperH;
     commands.push(color(scene.theme),operands([-bleedX,-bleedY,width+2*bleedX,height+2*bleedY])+' re f');
     for (const layer of layers) {
-      const y=layer.isTop?-bleedY:height/2;
-      const imageH=height/2+bleedY;
+      const y=layer.y===0?-bleedY:layer.y;
+      const imageH=layer.height+bleedY;
       commands.push('q',operands([width+2*bleedX,0,0,-imageH,-bleedX,y+imageH])+' cm','/'+layer.name+' Do','Q');
     }
     for (const zone of posterZones(scene)) {
@@ -4113,13 +4120,15 @@ const SMPrint = (() => {
     const lut=fromBase64(SMPrintData.lut);
     const media='[0 0 '+operands([mm(width+2*bleed),mm(height+2*bleed)])+']';
     const trim='['+operands([mm(bleed),mm(bleed),mm(width+bleed),mm(height+bleed)])+']';
-    const rasterWidth=pixels(width), rasterHeight=pixels(height/2);
-    const photoOnTop=scene.photoY===0;
+    const rasterWidth=pixels(width);
+    const rasterHeight=heightOnCanvas=>pixels(height*heightOnCanvas/scene.height);
     const layers=[];
     if(scene.image || (scene.photoFooter && (scene.footerInk.backing || s.softShadow)))
-      layers.push({name:'Photo',isTop:photoOnTop,draw:()=>SMRender.printPhoto(scene,p,s,rasterWidth,rasterHeight)});
+      layers.push({name:'Photo',y:scene.photoY,height:scene.photoHeight,
+        draw:()=>SMRender.printPhoto(scene,p,s,rasterWidth,rasterHeight(scene.photoHeight))});
     if(s.softShadow && scene.zones.length)
-      layers.push({name:'TextShadow',isTop:!photoOnTop,draw:()=>SMRender.printTextShadow(scene,rasterWidth,rasterHeight)});
+      layers.push({name:'TextShadow',y:scene.textY,height:scene.textHeight,
+        draw:()=>SMRender.printTextShadow(scene,rasterWidth,rasterHeight(scene.textHeight))});
     const resources=layers.map((layer,i)=>'/'+layer.name+' '+(6+i)+' 0 R').join(' ');
     const page='<< /Type /Page /Parent 2 0 R /MediaBox '+media+' /BleedBox '+media+' /TrimBox '+trim+
       ' /Resources << /ColorSpace << /DefaultCMYK [/ICCBased 5 0 R] >>'+(resources?' /XObject << '+resources+' >>':'')+' >> /Contents 4 0 R >>';
@@ -4130,7 +4139,7 @@ const SMPrint = (() => {
       await stream('/N 4 /Alternate /DeviceCMYK',fromBase64(SMPrintData.profile))
     ];
     for(const layer of layers) {
-      const image=rasterBytes(layer.draw(),layer.isTop,lut);
+      const image=rasterBytes(layer.draw(),layer.y===0,lut);
       objects.push(await stream('/Type /XObject /Subtype /Image /ColorSpace [/ICCBased 5 0 R] /BitsPerComponent 8'+
         ' /Width '+image.width+' /Height '+image.height,image.data));
     }
@@ -4490,8 +4499,10 @@ function resetPhotoSettings(slide) {
   const isPrint=()=>isPoster() && project().posterFormat==='a4';
   const dimensions=()=>isPoster()?ST_POSTER_FORMATS[project().posterFormat]:format[state.mode];
   const defaultCrop=()=>({x:.5,y:.5,zoom:1});
-  function qualityIssue(s) {
-    const dpi=posterPhotoDpi(s);
+  const posterOverflow='Текст не помещается в афише. Сократите его или выберите H2.';
+  let posterPreview;
+  function qualityIssue(s,photoFraction=posterPreview?.format==='a4'?posterPreview.fraction:.5) {
+    const dpi=posterPhotoDpi(s,photoFraction);
     if (dpi>=ST_A4.dpi) return '';
     const actual=Number.isFinite(dpi)?'Фото после кадрирования имеет '+Math.floor(dpi)+' dpi. ':'';
     return actual+'Для A4 нужно 300 dpi. Уменьшите приближение или выберите фото больше.';
@@ -4501,7 +4512,6 @@ function resetPhotoSettings(slide) {
     const s=slide();
     cropTarget.hidden=!photoSheet.open || $('crop').hidden || !s.photoOn || !s.photoWidth || !s.photoHeight;
     if (cropTarget.hidden) cancelCrop();
-    cropTarget.dataset.half=isPoster()?(s.posterFlip?'top':'bottom'):'';
   }
   let tab='layout',version=0,painting=false,exporting=false,pendingWrite,editVersion=0;
   let ready=false,storageAvailable=true;
@@ -4552,8 +4562,17 @@ function resetPhotoSettings(slide) {
         frame.classList.toggle('outlined', !['linen','wood'].includes(p.theme));
         $('safeArea').style.inset=result.safeInset;
         $('safeArea').classList.toggle('overflow',result.overflow);
+        const previousQuality=isPrint()?qualityIssue(s):'';
+        const {scene}=result;
+        posterPreview=scene?{format:p.posterFormat,fraction:scene.photoHeight/scene.height}:null;
+        cropTarget.dataset.half=scene?(scene.photoY===0?'top':'bottom'):'';
+        if(scene)cropTarget.style.setProperty('--poster-text-inset',100*scene.textHeight/scene.height+'%');
         const quality=isPrint()?qualityIssue(s):'';
-        const message=result.overflow?'Текст выходит за безопасные поля. Сократите его.':
+        $('pdf').disabled=exporting || !!quality;
+        if (!exporting && $('exportSheet').open && $('exportStatus').textContent===previousQuality)
+          $('exportStatus').textContent=quality;
+        const message=result.overflow?(scene?'Текст выходит за безопасные поля афиши. Сократите его или выберите H2.':
+          'Текст выходит за безопасные поля. Сократите его.'):
           quality || (isPoster() && result.lowContrast?'Для этой темы выберите «Авто» в настройке цвета текста.':'');
         $('warning').hidden=!message; $('smaller').hidden=!result.h2Fits;
         $('warningText').textContent=message;
@@ -4778,11 +4797,11 @@ function resetPhotoSettings(slide) {
     try {
       if (p.mode==='poster' && p.posterFormat==='a4') {
         const s=p.slides[0];
-        const issue=qualityIssue(s);
-        if (issue) throw Error(issue);
         $('exportStatus').textContent='Подготовка печатного PDF…';
         const {overflow,scene}=await SMRender.render(canvas,p,s);
-        if (overflow) throw Error('Текст не помещается в половину афиши. Сократите его или выберите H2.');
+        if (overflow) throw Error(posterOverflow);
+        const issue=qualityIssue(s,scene.photoHeight/scene.height);
+        if (issue) throw Error(issue);
         await SMFiles.save('СММ Пало·са — афиша A4.pdf',await SMPrint.pdf(scene,p,s));
         $('exportStatus').textContent='Файл передан для сохранения.';
         return;
@@ -4796,7 +4815,7 @@ function resetPhotoSettings(slide) {
             current.index=liveIndex;tab='text';changed();renderSlideBar();
           }
           $('exportSheet').close();
-          throw Error(p.mode==='poster'?'Текст не помещается в половину афиши. Сократите его или выберите H2.':
+          throw Error(p.mode==='poster'?posterOverflow:
             'Слайд '+(index+1)+': сократите текст до безопасных полей.');
         }
         const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Не удалось создать PNG.')),'image/png'));

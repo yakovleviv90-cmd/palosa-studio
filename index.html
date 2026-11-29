@@ -3670,14 +3670,16 @@ window.SMRender = (() => {
     if (s.detailsOn) {
       const details=[['Время и дата',s.eventWhen],['Стоимость',s.eventPrice]];
       const gap=zones.length?32:0;
+      const labelGap=10;
       const columnWidth=W/2-SIDE;
       const columns=details.map(([title,value],i)=>{
         if (!value?.trim()) return 0;
         const left=i?W/2:SIDE;
         const label=textGroup(lines(g,title,'Inter',700,42,42*1.30,center,left,columnWidth,!center&&i===1));
         const contents=textGroup(lines(g,value,'Inter',400,42,42*1.30,center,left,columnWidth,!center&&i===1));
-        zones.push(groupAt(label,cursor+gap),groupAt(contents,cursor+gap+label.height));
-        return label.height+contents.height;
+        const valueOffset=label.height+labelGap;
+        zones.push(groupAt(label,cursor+gap),groupAt(contents,cursor+gap+valueOffset));
+        return valueOffset+contents.height;
       });
       const rowHeight=Math.max(...columns);
       if (rowHeight) cursor+=gap+rowHeight;

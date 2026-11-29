@@ -3434,6 +3434,7 @@ function posterPhotoDpi(slide,photoFraction) {
 window.SMRender = (() => {
   'use strict';
   const W = 1080, SIDE = 80, LINE_WIDTH = W - SIDE * 2;
+  const REGULAR_LEADING = 1.20;
   const themes = {linen:'#F4EEE4', smoke:'#221D19', wood:'#D9C4A3', moss:'#4B5442', dusk:'#574A5C'};
   const headingWeights = new Map([['Inter',700], ['Manrope',700], ['Lora',700], ['Playfair Display',700], ['Prata',400]]);
   const linear = Array.from({length: 256}, (_, i) => {
@@ -3578,14 +3579,14 @@ window.SMRender = (() => {
     const top = story ? 224 : 96, bottom = story ? h - 256 : h - 96;
     const h1 = role === 'H1', size = h1 ? 96 : 72;
     const heading = textGroup(lines(g, s.title, family, headingWeights.get(family), size, size * .95, center));
-    const body = textGroup(lines(g, s.bodyOn && s.body, 'Inter', 400, 42, 42 * 1.30, center));
+    const body = textGroup(lines(g, s.bodyOn && s.body, 'Inter', 400, 42, 42 * REGULAR_LEADING, center));
     const bodyStart = heading.height + (heading.items.length && body.items.length ? (h1 ? 32 : 24) : 0);
     for (const l of body.items) {
       l.baseline += bodyStart;
       l.rect.y += bodyStart;
     }
     const group = {items: heading.items.concat(body.items), height: bodyStart + body.height};
-    const foot = textGroup(lines(g, s.footer && p.footerText, 'Inter', 400, 32, 32 * 1.30, center));
+    const foot = textGroup(lines(g, s.footer && p.footerText, 'Inter', 400, 32, 32 * REGULAR_LEADING, center));
     let availableBottom = bottom;
     const zones = [];
     if (foot.height) {
@@ -3653,8 +3654,8 @@ window.SMRender = (() => {
     let cursor=top;
     const h1=role==='H1', size=h1?96:72;
     const heading=textGroup(lines(g,s.title,family,headingWeights.get(family),size,size*.95,center));
-    const body=textGroup(lines(g,s.bodyOn && s.body,'Inter',400,42,42*1.30,center));
-    const footer=textGroup(lines(g,s.footer && p.footerText,'Inter',400,32,32*1.30,center));
+    const body=textGroup(lines(g,s.bodyOn && s.body,'Inter',400,42,42*REGULAR_LEADING,center));
+    const footer=textGroup(lines(g,s.footer && p.footerText,'Inter',400,32,32*REGULAR_LEADING,center));
     if (mark) {
       const width=254, logoHeight=width*mark.view[3]/mark.view[2];
       zones.push(markAt(mark,center?(W-width)/2:SIDE,cursor+(96-logoHeight)/2,width,logoHeight));
@@ -3676,7 +3677,7 @@ window.SMRender = (() => {
         if (!value?.trim()) return 0;
         const left=i?W/2:SIDE;
         const label=textGroup(lines(g,title,'Inter',700,42,42*1.30,center,left,columnWidth,!center&&i===1));
-        const contents=textGroup(lines(g,value,'Inter',400,42,42*1.30,center,left,columnWidth,!center&&i===1));
+        const contents=textGroup(lines(g,value,'Inter',400,42,42*REGULAR_LEADING,center,left,columnWidth,!center&&i===1));
         const valueOffset=label.height+labelGap;
         zones.push(groupAt(label,cursor+gap),groupAt(contents,cursor+gap+valueOffset));
         return valueOffset+contents.height;

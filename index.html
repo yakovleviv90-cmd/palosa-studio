@@ -3435,7 +3435,13 @@ window.SMRender = (() => {
   'use strict';
   const W = 1080, SIDE = 80, LINE_WIDTH = W - SIDE * 2;
   const REGULAR_LEADING = 1.20;
-  const themes = {linen:'#F4EEE4', smoke:'#221D19', wood:'#D9C4A3', moss:'#4B5442', dusk:'#574A5C'};
+  const themes = {
+    chalk:{name:'Мел',background:'#EFEEE6',ink:'#3C432D',outlined:false},
+    olive:{name:'Олива',background:'#495135',ink:'#F4EEE4',outlined:true},
+    blush:{name:'Пудра',background:'#F1E1D8',ink:'#3B3129',outlined:false},
+    lilac:{name:'Сирень',background:'#706A76',ink:'#F4EEE4',outlined:true},
+    cocoa:{name:'Какао',background:'#5B4839',ink:'#F4E9DC',outlined:true}
+  };
   const headingWeights = new Map([['Inter',700], ['Manrope',700], ['Lora',700], ['Playfair Display',700], ['Prata',400]]);
   const linear = Array.from({length: 256}, (_, i) => {
     const v = i / 255;
@@ -3482,7 +3488,7 @@ window.SMRender = (() => {
 
   // Размытие со скользящим средним работает также в WebView без canvas.filter.
   function background(h, project, s, image, {width=W,height=h}={}) {
-    const theme=themes[project.theme] || themes.linen;
+    const theme=(themes[project.theme] || themes.chalk).background;
     const cacheable=width===W && height===h;
     const edits=['x','y','zoom','rotation','flipPhoto','blur','dimOn','darken','contrast',
       'brightness','saturation','warmth','highlights','shadows'];
@@ -3669,7 +3675,8 @@ window.SMRender = (() => {
     add(heading);
     add(body,heading.height?(h1?32:24):0);
     if (s.detailsOn) {
-      const details=[['Время и дата',s.eventWhen],['Стоимость',s.eventPrice]];
+      const price=s.eventPrice?.trim();
+      const details=[['Время и дата',s.eventWhen],['Стоимость',price==='₽'?'':price]];
       const gap=zones.length?32:0;
       const labelGap=10;
       const columnWidth=W/2-SIDE;
@@ -3707,6 +3714,12 @@ window.SMRender = (() => {
     return {zones:positioned,top:top+textY,bottom:bottom+textY,overflow,photoFooter,photoY,photoHeight,textY,textHeight};
   }
 
+  const luminance=(r,g,b)=>.2126*linear[r]+.7152*linear[g]+.0722*linear[b];
+  function themeInk(theme) {
+    const hexLuminance=hex=>luminance(...hex.slice(1).match(/../g).map(channel=>parseInt(channel,16)));
+    const fg=hexLuminance(theme.ink), bg=hexLuminance(theme.background);
+    return {color:theme.ink,white:fg>bg,ratio:(Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)};
+  }
   function chooseInk(g, boxes, preference) {
     let min = 1, max = 0, sum = 0, count = 0, goodDark = 0, goodLight = 0;
     for (const b of boxes) {
@@ -3716,11 +3729,11 @@ window.SMRender = (() => {
       if (w <= 0 || h <= 0) continue;
       const bytes = g.getImageData(x, y, w, h).data;
       for (let i = 0; i < bytes.length; i += 4) {
-        const luminance = .2126 * linear[bytes[i]] + .7152 * linear[bytes[i+1]] + .0722 * linear[bytes[i+2]];
-        min = Math.min(min, luminance); max = Math.max(max, luminance);
-        sum += luminance; count++;
-        if ((luminance + .05) / .05 >= 4.5) goodDark++;
-        if (1.05 / (luminance + .05) >= 4.5) goodLight++;
+        const l = luminance(bytes[i],bytes[i+1],bytes[i+2]);
+        min = Math.min(min, l); max = Math.max(max, l);
+        sum += l; count++;
+        if ((l + .05) / .05 >= 4.5) goodDark++;
+        if (1.05 / (l + .05) >= 4.5) goodLight++;
       }
     }
     const dark = (min + .05) / .05, light = 1.05 / (max + .05);
@@ -3729,7 +3742,7 @@ window.SMRender = (() => {
       if (dark < 4.5 && light < 4.5 && goodDark !== goodLight) white = goodLight > goodDark;
       else white = Math.abs(dark - light) < .03 ? sum / Math.max(1, count) < .18 : light > dark;
     }
-    return {white, ratio: white ? light : dark};
+    return {color:white?'#ffffff':'#000000',white,ratio:white?light:dark};
   }
   function applyTextShadow(g,white,scale=1) {
     g.shadowColor=white?'rgba(0,0,0,.32)':'rgba(0,0,0,.12)';
@@ -3754,18 +3767,19 @@ window.SMRender = (() => {
     if (canvas.height !== height) canvas.height = height;
     // Один способ растеризации для читаемого предпросмотра и нового экспортного холста.
     const g = canvas.getContext('2d', {willReadFrequently: true});
-    const theme=themes[p.theme] || themes.linen;
+    const theme=themes[p.theme] || themes.chalk;
     const measure=poster?posterLayout:layout;
     const frame=measure(g,height,s,p,s.role,family,mark);
     const {photoY,photoHeight,textY,textHeight}=frame;
     const bg=background(poster?photoHeight:height,p,s,image);
     if (poster) {
-      g.fillStyle=theme;g.fillRect(0,0,W,height);
+      g.fillStyle=theme.background;g.fillRect(0,0,W,height);
       g.drawImage(bg,0,photoY);
     } else g.drawImage(bg,0,0);
     const h2Fits=frame.overflow && s.role==='H1' && !measure(g,height,s,p,'H2',family,mark).overflow;
     const bgContext=poster?g:bg.getContext('2d');
-    const ink=chooseInk(bgContext,frame.zones.flatMap(zone=>zone.boxes),s.ink);
+    const themeText=(poster || !image) && s.ink!=='light' && s.ink!=='dark';
+    const ink=themeText?themeInk(theme):chooseInk(bgContext,frame.zones.flatMap(zone=>zone.boxes),s.ink);
     const {photoFooter}=frame;
     const footerInk=photoFooter?chooseInk(g,photoFooter.boxes,'auto'):null;
     const lowContrast = ink.ratio < 4.5;
@@ -3778,7 +3792,7 @@ window.SMRender = (() => {
     for (const zone of frame.zones) {
       g.save();
       if (s.softShadow === true) applyTextShadow(g,ink.white);
-      g.fillStyle = ink.white ? '#ffffff' : '#000000';
+      g.fillStyle = ink.color;
       zone.draw(g);
       g.restore();
     }
@@ -3787,12 +3801,12 @@ window.SMRender = (() => {
       g.save();
       g.beginPath();g.rect(0,photoY,W,photoHeight);g.clip();
       if (s.softShadow) applyTextShadow(g,footerInk.white);
-      g.fillStyle=footerInk.white?'#ffffff':'#000000';
+      g.fillStyle=footerInk.color;
       photoFooter.draw(g);
       g.restore();
     }
     const safeInset = `${100 * frame.top / height}% ${100 * SIDE / W}% ${100 * (height - frame.bottom) / height}%`;
-    const scene=poster?{width:W,height,photoY,photoHeight,textY,textHeight,theme,white:ink.white,zones:frame.zones,image,photoFooter,footerInk}:null;
+    const scene=poster?{width:W,height,photoY,photoHeight,textY,textHeight,theme:theme.background,ink,zones:frame.zones,image,photoFooter,footerInk}:null;
     return {overflow: frame.overflow, h2Fits, lowContrast, safeInset, scene};
   }
   function printPhoto(scene,p,s,width,height) {
@@ -3820,7 +3834,7 @@ window.SMRender = (() => {
     g.fillStyle=scene.theme;
     g.fillRect(0,0,width,height);
     const scaleX=width/scene.width, scaleY=height/scene.textHeight;
-    drawPrintShadows(g,scene.zones,scene.white,width,scaleX,scaleY,scene.textY);
+    drawPrintShadows(g,scene.zones,scene.ink.white,width,scaleX,scaleY,scene.textY);
     return canvas;
   }
   return {render,themes,printPhoto,printTextShadow};
@@ -4043,7 +4057,8 @@ const SMPrint = (() => {
       commands.push('q',operands([width+2*bleedX,0,0,-imageH,-bleedX,y+imageH])+' cm','/'+layer.name+' Do','Q');
     }
     for (const zone of posterZones(scene)) {
-      const textColor=(zone===scene.photoFooter?scene.footerInk.white:scene.white)?white:black;
+      const hex=(zone===scene.photoFooter?scene.footerInk:scene.ink).color;
+      const textColor=hex==='#ffffff'?white:hex==='#000000'?black:hex;
       if (zone.mark) {
         const {x,y,w,h}=zone.boxes[0];
         const [vx,vy,vw,vh]=zone.mark.view;
@@ -4481,10 +4496,10 @@ function resetPhotoSettings(slide) {
       align:'left',position:'top',logoBottom:false,ink:'auto',softShadow:false};
   }
   function publication(mode) {
-    const work={mode,theme:'smoke',font:'Inter',logo:'palosa',footerText:'',index:0,slides:[newSlide(true)]};
+    const work={mode,theme:'cocoa',font:'Inter',logo:'palosa',footerText:'',index:0,slides:[newSlide(true)]};
     if (mode==='poster') {
       work.posterFormat='story';work.posterCrops={};
-      Object.assign(work.slides[0],{title:'Название события',eventWhen:'',eventPrice:'',detailsOn:false,posterFlip:false});
+      Object.assign(work.slides[0],{title:'Название события',eventWhen:'',eventPrice:'₽',detailsOn:false,posterFlip:false});
     }
     return work;
   }
@@ -4557,7 +4572,7 @@ function resetPhotoSettings(slide) {
         if(token!==version)continue;
         if(frame.width!==buffer.width || frame.height!==buffer.height){frame.width=buffer.width;frame.height=buffer.height;}
         frame.getContext('2d',{willReadFrequently:true}).drawImage(buffer,0,0);
-        frame.classList.toggle('outlined', !['linen','wood'].includes(p.theme));
+        frame.classList.toggle('outlined',!!SMRender.themes[p.theme]?.outlined);
         $('safeArea').style.inset=result.safeInset;
         $('safeArea').classList.toggle('overflow',result.overflow);
         const previousQuality=isPrint()?printQualityNote(s):'';
@@ -4632,9 +4647,10 @@ function resetPhotoSettings(slide) {
     const mini=document.createElement('i');mini.className='mini';mini.setAttribute('aria-hidden','true');
     b.prepend(mini);$('layouts').append(b);
   }
-  for(const [id,title] of [['linen','Лён'],['smoke','Дым'],['wood','Пало санто'],['moss','Мох'],['dusk','Сумерки']]){
-    const b=button(title,()=>{project().theme=id;changed();});b.dataset.theme=id;b.className='swatch';
-    const swatch=document.createElement('i');swatch.style.background=SMRender.themes[id];swatch.style.color=['smoke','moss','dusk'].includes(id)?'white':'black';swatch.textContent='Аа';swatch.setAttribute('aria-hidden','true');b.prepend(swatch);$('themes').append(b);
+  for(const [id,theme] of Object.entries(SMRender.themes)){
+    const b=button(theme.name,()=>{project().theme=id;changed();});b.dataset.theme=id;b.className='swatch';
+    const swatch=document.createElement('i');swatch.style.background=theme.background;swatch.style.color=theme.ink;
+    swatch.textContent='Аа';swatch.setAttribute('aria-hidden','true');b.prepend(swatch);$('themes').append(b);
   }
   for(const el of all('[data-slide=ink]')){
     for(const [value,name] of [['auto','Авто'],['light','Светлый'],['dark','Тёмный']])el.add(new Option(name,value));
@@ -4870,9 +4886,12 @@ function resetPhotoSettings(slide) {
     try{const saved=await SMFiles.read();if(saved?.works?.[saved.mode]){
       state=saved;
       state.works.poster ||= publication('poster');
-      const previousThemes={paper:'linen',ink:'smoke',iris:'dusk',plum:'dusk',clay:'wood',sage:'moss'};
+      const poster=state.works.poster.slides[0];
+      if (!poster.eventPrice?.trim()) poster.eventPrice='₽';
+      const previousThemes={paper:'chalk',linen:'chalk',ink:'cocoa',smoke:'cocoa',iris:'lilac',
+        plum:'lilac',dusk:'lilac',clay:'blush',wood:'blush',sage:'olive',moss:'olive'};
       for(const work of Object.values(state.works)){
-        work.theme=previousThemes[work.theme] || work.theme;
+        work.theme=Object.hasOwn(SMRender.themes,work.theme)?work.theme:previousThemes[work.theme] || 'cocoa';
         if(work.font==='Unbounded' || work.font==='Russo One')work.font='Inter';
       }
     }}

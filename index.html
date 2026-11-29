@@ -173,6 +173,10 @@ input[role=switch]:checked:before {left:16px;background:var(--on-accent);}
 #export {width:var(--control-height);height:var(--control-height);padding:0;justify-content:center;}
 #clearEditor {min-height:var(--control-height);padding:0 10px;border-radius:var(--control-radius);background:var(--control);font-size:14px;font-weight:600;}
 #resetSheet p {font-size:14px;line-height:1.45;}
+.draftActions {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:16px 0 0;}
+.draftActions button {width:100%;min-height:var(--control-height);height:auto;font-size:14px;border-radius:var(--control-radius);}
+.draftActions button[value=replace] {background:var(--control);}
+
 #resetSheet .deleteActions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
 #resetSheet .deleteActions button {min-width:0;padding:0 6px;}
 
@@ -314,6 +318,14 @@ button:not(.layout) > .buttonLabel {position:relative;top:-1px;}
 <p id="resetDescription">Из редактора «СММ Пало·са» будут удалены все черновики, слайды и добавленные фото. Фотографии в медиатеке сохранятся.</p>
 <p id="resetError" role="alert" hidden>Не удалось очистить редактор. Попробуйте ещё раз.</p>
 <form method="dialog" class="deleteActions"><button value="cancel" autofocus><span class="buttonLabel">Отмена</span></button><button value="remove"><span class="buttonLabel">Очистить</span></button></form></dialog>
+<dialog id="draftSheet" aria-labelledby="draftTitle" aria-describedby="draftDescription">
+<h2 id="draftTitle">В этом формате уже есть черновик</h2>
+<p id="draftDescription">Можно открыть его или заменить текущим материалом.</p>
+<form method="dialog" class="draftActions">
+<button class="fileButton" value="saved" autofocus><span class="buttonLabel">Открыть сохранённый</span></button>
+<button value="replace"><span class="buttonLabel">Перенести с заменой</span></button>
+<button value="cancel"><span class="buttonLabel">Остаться здесь</span></button>
+</form></dialog>
 <dialog id="exportSheet"><form method="dialog"><h2>Экспорт</h2><button aria-label="Закрыть">×</button></form>
 <button id="png" class="fileButton"><span class="buttonLabel">Сохранить кадр PNG</span></button><button id="zip" class="fileButton"><span class="buttonLabel">Сохранить карусель ZIP</span></button><button id="pdf" class="fileButton" hidden><span class="buttonLabel">Сохранить A4 PDF</span></button><p id="exportStatus" role="status"></p></dialog>
 <dialog id="rotationNotice" closedby="none" aria-labelledby="rotationTitle"><h2 id="rotationTitle"></h2></dialog>
@@ -4484,11 +4496,11 @@ function resetPhotoSettings(slide) {
   const defaultCrop=()=>({x:.5,y:.5,zoom:1});
   const posterOverflow='Текст не помещается в афише. Сократите его или выберите H2.';
   let posterPreview;
-  function qualityIssue(s,photoFraction=posterPreview?.format==='a4'?posterPreview.fraction:.5) {
+  function printQualityNote(s,photoFraction=posterPreview?.format==='a4'?posterPreview.fraction:.5) {
     const dpi=posterPhotoDpi(s,photoFraction);
     if (dpi>=ST_A4.dpi) return '';
     const actual=Number.isFinite(dpi)?'Фото после кадрирования имеет '+Math.floor(dpi)+' dpi. ':'';
-    return actual+'Для A4 нужно 300 dpi. Уменьшите приближение или выберите фото больше.';
+    return actual+'Для печати A4 рекомендуется 300 dpi. PDF можно сохранить.';
   }
   const cancelCrop=bindPhotoGestures(cropTarget,slide,changed);
   function syncCrop() {
@@ -4545,13 +4557,12 @@ function resetPhotoSettings(slide) {
         frame.classList.toggle('outlined', !['linen','wood'].includes(p.theme));
         $('safeArea').style.inset=result.safeInset;
         $('safeArea').classList.toggle('overflow',result.overflow);
-        const previousQuality=isPrint()?qualityIssue(s):'';
+        const previousQuality=isPrint()?printQualityNote(s):'';
         const {scene}=result;
         posterPreview=scene?{format:p.posterFormat,fraction:scene.photoHeight/scene.height}:null;
         cropTarget.dataset.half=scene?(scene.photoY===0?'top':'bottom'):'';
         if(scene)cropTarget.style.setProperty('--poster-text-inset',100*scene.textHeight/scene.height+'%');
-        const quality=isPrint()?qualityIssue(s):'';
-        $('pdf').disabled=exporting || !!quality;
+        const quality=isPrint()?printQualityNote(s):'';
         if (!exporting && $('exportSheet').open && $('exportStatus').textContent===previousQuality)
           $('exportStatus').textContent=quality;
         const message=result.overflow?(scene?'Текст выходит за безопасные поля афиши. Сократите его или выберите H2.':
@@ -4592,7 +4603,7 @@ function resetPhotoSettings(slide) {
     for(const b of $('themes').children)b.setAttribute('aria-pressed',b.dataset.theme===p.theme);
     $('size').textContent=isPrint()?'210 × 297 мм':dimensions().join(' × ');
     $('png').hidden=isPrint();$('pdf').hidden=!isPrint();
-    $('pdf').disabled=exporting || (isPrint() && !!qualityIssue(s));
+    $('pdf').disabled=exporting;
     $('slideTray').inert=state.mode!=='carousel';$('zip').hidden=state.mode!=='carousel';
     $('removeSlide').disabled=p.slides.length<=1;
     $('logoPosition').hidden=isPoster() || s.position!=='top'||!s.logoOn;
@@ -4629,7 +4640,46 @@ function resetPhotoSettings(slide) {
     const value=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.hasAttribute('data-bool')?el.value==='true':el.value;
     (el.dataset.slide?slide():project())[el.dataset.slide||el.dataset.project]=value;changed();
   });
-  for(const b of modeButtons)b.onclick=()=>{photoSheet.close();state.mode=b.dataset.mode;changed();renderSlideBar();};
+  const draftSheet=$('draftSheet');
+  let pendingMode;
+  const singleFormat=mode=>mode==='story' || mode==='post';
+  function sameDraft(a,b) {
+    const initial=publication(b.mode);
+    const sameValues=(x,y)=>Object.keys({...x,...y}).every(key=>x[key]===y[key]);
+    return sameValues({...initial,...a,mode:b.mode,slides:null},{...initial,...b,slides:null}) &&
+      sameValues({...initial.slides[0],...a.slides[0]},{...initial.slides[0],...b.slides[0]});
+  }
+  function openMode(next,source) {
+    photoSheet.close();
+    if (source) {
+      // The linked formats render the same slide at different canvas sizes.
+      if (source!==next) state.works[next]={...state.works[source],mode:next};
+      state.storyPostSource=next;
+    }
+    state.mode=next;changed();renderSlideBar();
+  }
+  for(const b of modeButtons)b.onclick=()=>{
+    const next=b.dataset.mode, current=state.mode;
+    if (next===current) return;
+    if (singleFormat(next) && singleFormat(state.storyPostSource)) {
+      openMode(next,state.storyPostSource);return;
+    }
+    if (!singleFormat(next) || !singleFormat(current)) {openMode(next);return;}
+    const saved=state.works[next], active=project();
+    if (sameDraft(saved,publication(next)) || sameDraft(active,saved)) {openMode(next,current);return;}
+    if (sameDraft(active,publication(current))) {openMode(next,next);return;}
+    pendingMode={current,next};
+    draftSheet.showModal();
+  };
+  draftSheet.querySelector('form').onsubmit=event=>{
+    event.preventDefault();
+    const pending=pendingMode, action=event.submitter?.value;
+    draftSheet.close();
+    if (!pending || state.mode!==pending.current) return;
+    if (action==='saved') openMode(pending.next);
+    if (action==='replace') openMode(pending.next,pending.current);
+  };
+  draftSheet.onclose=()=>{if (!draftSheet.open)pendingMode=null;};
   for(const b of $('posterFormats').children)b.onclick=()=>{
     const p=project(),s=slide(),next=b.dataset.posterFormat;
     if (p.posterFormat===next) return;
@@ -4736,7 +4786,7 @@ function resetPhotoSettings(slide) {
   frame.onclick=editPreview;
   frame.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();editPreview();}};
   $('export').onclick=()=>{
-    $('exportStatus').textContent=isPrint()?qualityIssue(slide()):'';
+    $('exportStatus').textContent=isPrint()?printQualityNote(slide()):'';
     $('exportSheet').showModal();
   };
   const resetSheet=$('resetSheet');
@@ -4783,10 +4833,10 @@ function resetPhotoSettings(slide) {
         $('exportStatus').textContent='Подготовка печатного PDF…';
         const {overflow,scene}=await SMRender.render(canvas,p,s);
         if (overflow) throw Error(posterOverflow);
-        const issue=qualityIssue(s,scene.photoHeight/scene.height);
-        if (issue) throw Error(issue);
+        const note=printQualityNote(s,scene.photoHeight/scene.height);
+        if (note) $('exportStatus').textContent='Подготовка печатного PDF… '+note;
         await SMFiles.save('СММ Пало·са — афиша A4.pdf',await SMPrint.pdf(scene,p,s));
-        $('exportStatus').textContent='Файл передан для сохранения.';
+        $('exportStatus').textContent='Файл передан для сохранения.'+(note?' '+note:'');
         return;
       }
       for(const index of indices){
@@ -4807,7 +4857,7 @@ function resetPhotoSettings(slide) {
       await SMFiles.save(series?'СММ Пало·са — карусель.zip':p.mode==='poster'?'СММ Пало·са — афиша.png':'СММ Пало·са — '+entries[0].name,series?await SMFiles.zip(entries):entries[0].blob);
       $('exportStatus').textContent='Файл передан для сохранения.';
     } catch(e){$('exportStatus').textContent=e.message;showError(e.message);}
-    finally{exporting=false;$('clearEditor').disabled=$('zip').disabled=$('png').disabled=false;$('pdf').disabled=isPrint() && !!qualityIssue(slide());}
+    finally{exporting=false;$('clearEditor').disabled=$('zip').disabled=$('png').disabled=$('pdf').disabled=false;}
   }
   $('png').onclick=$('pdf').onclick=()=>exportPublication(false);$('zip').onclick=()=>exportPublication(true);
   window.addEventListener('pagehide',persist);

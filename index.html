@@ -3721,20 +3721,6 @@ window.SMRender = (() => {
     g.shadowBlur=16*scale;
     g.shadowOffsetY=4*scale;
   }
-  function photoFooterInk(g,zone) {
-    const ink=chooseInk(g,zone.boxes,'auto');
-    if (ink.ratio>=4.5) return ink;
-    const left=Math.min(...zone.boxes.map(b=>b.x)), right=Math.max(...zone.boxes.map(b=>b.x+b.w));
-    const top=Math.min(...zone.boxes.map(b=>b.y)), bottom=Math.max(...zone.boxes.map(b=>b.y+b.h));
-    return {...ink,backing:{x:left-12,y:top-8,w:right-left+24,h:bottom-top+16}};
-  }
-  function drawFooterBacking(g,ink) {
-    if (!ink.backing) return;
-    const {x,y,w,h}=ink.backing;
-    // Keep 4.5:1 even on pixels at the opposite extreme of the photo.
-    g.fillStyle=ink.white?'rgba(0,0,0,.56)':'rgba(255,255,255,.56)';
-    g.beginPath();g.roundRect(x,y,w,h,8);g.fill();
-  }
   async function render(canvas, project, slide) {
     const token = {}; ongoing.set(canvas, token);
     const p = {...project}, s = {...slide};
@@ -3766,7 +3752,7 @@ window.SMRender = (() => {
     const bgContext=poster?g:bg.getContext('2d');
     const ink=chooseInk(bgContext,frame.zones.flatMap(zone=>zone.boxes),s.ink);
     const {photoFooter}=frame;
-    const footerInk=photoFooter?photoFooterInk(g,photoFooter):null;
+    const footerInk=photoFooter?chooseInk(g,photoFooter.boxes,'auto'):null;
     const lowContrast = ink.ratio < 4.5;
     g.save();
     if (poster) {
@@ -3785,7 +3771,6 @@ window.SMRender = (() => {
     if (photoFooter) {
       g.save();
       g.beginPath();g.rect(0,photoY,W,photoHeight);g.clip();
-      drawFooterBacking(g,footerInk);
       if (s.softShadow) applyTextShadow(g,footerInk.white);
       g.fillStyle=footerInk.white?'#ffffff':'#000000';
       photoFooter.draw(g);
@@ -3798,13 +3783,11 @@ window.SMRender = (() => {
   function printPhoto(scene,p,s,width,height) {
     const canvas=background(scene.photoHeight,p,s,scene.image,{width,height});
     const {photoFooter,footerInk}=scene;
-    if (photoFooter && (footerInk.backing || s.softShadow)) {
+    if (photoFooter && s.softShadow) {
       const g=canvas.getContext('2d');
       const scaleX=width/scene.width, scaleY=height/scene.photoHeight;
       g.save();
-      g.setTransform(scaleX,0,0,scaleY,0,-scene.photoY*scaleY);
-      drawFooterBacking(g,footerInk);
-      if (s.softShadow) drawPrintShadows(g,[photoFooter],footerInk.white,width,scaleX,scaleY,scene.photoY);
+      drawPrintShadows(g,[photoFooter],footerInk.white,width,scaleX,scaleY,scene.photoY);
       g.restore();
     }
     return canvas;
@@ -4123,7 +4106,7 @@ const SMPrint = (() => {
     const rasterWidth=pixels(width);
     const rasterHeight=heightOnCanvas=>pixels(height*heightOnCanvas/scene.height);
     const layers=[];
-    if(scene.image || (scene.photoFooter && (scene.footerInk.backing || s.softShadow)))
+    if(scene.image || (scene.photoFooter && s.softShadow))
       layers.push({name:'Photo',y:scene.photoY,height:scene.photoHeight,
         draw:()=>SMRender.printPhoto(scene,p,s,rasterWidth,rasterHeight(scene.photoHeight))});
     if(s.softShadow && scene.zones.length)
